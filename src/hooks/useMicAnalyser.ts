@@ -28,6 +28,7 @@ export function useMicAnalyser(): UseMicAnalyserResult {
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const rafRef = useRef<number | null>(null);
   const lastUiUpdateRef = useRef(0);
+  const smoothedLevelRef = useRef(0);
 
   const audioLevelRef = useRef(0);
   const timeDataRef = useRef(new Uint8Array(512));
@@ -55,6 +56,9 @@ export function useMicAnalyser(): UseMicAnalyserResult {
       audioContextRef.current = null;
     }
 
+    timeDataRef.current.fill(128);
+    freqDataRef.current.fill(0);
+    smoothedLevelRef.current = 0;
     audioLevelRef.current = 0;
     setLevel(0);
     setStatus('idle');
@@ -118,7 +122,9 @@ export function useMicAnalyser(): UseMicAnalyserResult {
         }
 
         const rms = Math.sqrt(sum / signal.length);
-        audioLevelRef.current = Math.min(1, rms * 3.5);
+        const rawLevel = Math.min(1, rms * 3.5);
+        smoothedLevelRef.current = smoothedLevelRef.current * 0.88 + rawLevel * 0.12;
+        audioLevelRef.current = smoothedLevelRef.current;
 
         const now = performance.now();
         if (now - lastUiUpdateRef.current > UI_UPDATE_MS) {
