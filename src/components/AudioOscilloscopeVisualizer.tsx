@@ -20,6 +20,7 @@ export type AudioOscilloscopeVisualizerProps = {
   meshResolution?: number;
   haloResolution?: number;
   wireframeOpacity?: number;
+  backWireOpacity?: number;
   haloStrength?: number;
   lineAmplitude?: number;
   lineCount?: number;
@@ -39,6 +40,7 @@ const DEFAULTS = {
   meshResolution: 3,
   haloResolution: 72,
   wireframeOpacity: 0.5,
+  backWireOpacity: 0.3,
   haloStrength: 1,
   lineAmplitude: 67,
   lineCount: 3,
@@ -242,6 +244,7 @@ type BlobProps = {
   meshResolution: number;
   haloResolution: number;
   wireframeOpacity: number;
+  backWireOpacity: number;
   haloStrength: number;
 };
 
@@ -255,6 +258,7 @@ function BlobMesh({
   meshResolution,
   haloResolution,
   wireframeOpacity,
+  backWireOpacity,
   haloStrength
 }: BlobProps) {
   const groupRef = useRef<THREE.Group>(null);
@@ -265,7 +269,7 @@ function BlobMesh({
   const detail = clamp(Math.round(meshResolution), 0, 6);
   const haloSegments = clamp(Math.round(haloResolution), 16, 128);
 
-  const coreMaterial = useMemo(() => {
+  const coreFrontMaterial = useMemo(() => {
     return new THREE.ShaderMaterial({
       uniforms: {
         time: { value: 0 },
@@ -305,9 +309,62 @@ function BlobMesh({
         }
       `,
       wireframe: true,
-      transparent: true
+      side: THREE.FrontSide,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
     });
   }, [distortion, wireframeOpacity]);
+
+  const coreBackMaterial = useMemo(() => {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        time: { value: 0 },
+        audioLevel: { value: 0 },
+        distortion: { value: distortion }
+      },
+      vertexShader: `
+        uniform float time;
+        uniform float audioLevel;
+        uniform float distortion;
+
+        varying vec3 vNormal;
+
+        ${SIMPLEX_NOISE}
+
+        void main() {
+          float slowTime = time * 0.32;
+          float n = snoise(normal * 2.2 + vec3(slowTime));
+          float pulse = 0.06 + audioLevel * 0.22;
+
+          vec3 transformed = position;
+          transformed *= 1.0 + n * 0.09 * distortion + pulse * (0.7 + distortion * 0.3);
+
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(transformed, 1.0);
+          vNormal = normalize(normalMatrix * normal);
+        }
+      `,
+      fragmentShader: `
+        uniform float audioLevel;
+        varying vec3 vNormal;
+
+        void main() {
+          float fresnel = pow(0.75 - dot(vNormal, vec3(0.0, 0.0, 1.0)), 2.15);
+          vec3 baseColor = mix(vec3(0.03, 0.07, 0.05), vec3(0.07, 0.14, 0.1), audioLevel);
+          vec3 color = baseColor * (0.65 + fresnel * 0.35);
+          gl_FragColor = vec4(color, ${backWireOpacity.toFixed(3)});
+        }
+      `,
+      wireframe: true,
+      side: THREE.BackSide,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false
+    });
+  }, [backWireOpacity, distortion]);
 
   const auraMaterial = useMemo(() => {
     return new THREE.ShaderMaterial({
@@ -360,10 +417,11 @@ function BlobMesh({
 
   useEffect(() => {
     return () => {
-      coreMaterial.dispose();
+      coreFrontMaterial.dispose();
+      coreBackMaterial.dispose();
       auraMaterial.dispose();
     };
-  }, [auraMaterial, coreMaterial]);
+  }, [auraMaterial, coreBackMaterial, coreFrontMaterial]);
 
   useFrame((_, delta) => {
     const safeRotation = Math.max(0, rotationSpeed);
@@ -378,9 +436,16 @@ function BlobMesh({
     visualTimeRef.current += delta * ((isActive ? 0.7 : 0.08) + smoothLevelRef.current * 0.75);
     rotationYRef.current += delta * ((isActive ? safeRotation : safeIdleRotation) + smoothLevelRef.current * 0.5);
 
-    coreMaterial.uniforms.time.value = visualTimeRef.current;
-    coreMaterial.uniforms.audioLevel.value = THREE.MathUtils.lerp(
-      coreMaterial.uniforms.audioLevel.value,
+    coreFrontMaterial.uniforms.time.value = visualTimeRef.current;
+    coreFrontMaterial.uniforms.audioLevel.value = THREE.MathUtils.lerp(
+      coreFrontMaterial.uniforms.audioLevel.value,
+      smoothLevelRef.current,
+      0.1
+    );
+
+    coreBackMaterial.uniforms.time.value = visualTimeRef.current;
+    coreBackMaterial.uniforms.audioLevel.value = THREE.MathUtils.lerp(
+      coreBackMaterial.uniforms.audioLevel.value,
       smoothLevelRef.current,
       0.1
     );
@@ -407,9 +472,14 @@ function BlobMesh({
 
   return (
     <group ref={groupRef}>
-      <mesh>
+      <mesh renderOrder={1}>
         <icosahedronGeometry args={[2.05, detail]} />
-        <primitive object={coreMaterial} attach="material" />
+        <primitive object={coreBackMaterial} attach="material" />
+      </mesh>
+
+      <mesh renderOrder={2}>
+        <icosahedronGeometry args={[2.05, detail]} />
+        <primitive object={coreFrontMaterial} attach="material" />
       </mesh>
 
       <mesh scale={1.24}>
@@ -633,6 +703,7 @@ export default function AudioOscilloscopeVisualizer(props: AudioOscilloscopeVisu
     meshResolution = DEFAULTS.meshResolution,
     haloResolution = DEFAULTS.haloResolution,
     wireframeOpacity = DEFAULTS.wireframeOpacity,
+    backWireOpacity = DEFAULTS.backWireOpacity,
     haloStrength = DEFAULTS.haloStrength,
     lineAmplitude = DEFAULTS.lineAmplitude,
     lineCount = DEFAULTS.lineCount,
@@ -662,6 +733,7 @@ export default function AudioOscilloscopeVisualizer(props: AudioOscilloscopeVisu
           meshResolution={meshResolution}
           haloResolution={haloResolution}
           wireframeOpacity={wireframeOpacity}
+          backWireOpacity={backWireOpacity}
           haloStrength={haloStrength}
         />
       </Canvas>
