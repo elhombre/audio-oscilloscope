@@ -50,7 +50,13 @@ body {
   display: block;
 }
 
-.circular-lines-canvas {
+.audio-oscilloscope-visualizer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.audio-oscilloscope-lines {
   position: absolute;
   inset: 0;
   z-index: 2;

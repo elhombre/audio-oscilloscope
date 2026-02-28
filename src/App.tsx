@@ -1,23 +1,31 @@
-import { Canvas } from '@react-three/fiber';
-
-import AudioOscilloscopeBlob from './components/AudioOscilloscopeBlob';
-import CircularScreenLines from './components/CircularScreenLines';
+import AudioOscilloscopeVisualizer from './components/AudioOscilloscopeVisualizer';
 import { useMicAnalyser } from './hooks/useMicAnalyser';
 
 export default function App() {
-  const { start, stop, status, error, level, audioLevelRef, freqDataRef } = useMicAnalyser();
+  const { start, stop, status, error, level, analyser } = useMicAnalyser();
   const running = status === 'running';
 
   return (
     <main className="page">
       <section className="visual-shell" aria-label="audio visualizer">
-        <Canvas camera={{ position: [0, 0, 7.1], fov: 52 }} dpr={[1, 2]}>
-          <ambientLight intensity={0.28} />
-          <pointLight position={[4, 4, 5]} intensity={2.45} color="#7fffb9" />
-          <pointLight position={[-4, -2, 4]} intensity={1.7} color="#3cf4a0" />
-          <AudioOscilloscopeBlob audioLevelRef={audioLevelRef} isActive={running} />
-        </Canvas>
-        <CircularScreenLines freqDataRef={freqDataRef} isActive={running} />
+        <AudioOscilloscopeVisualizer
+          analyser={analyser}
+          isActive={running}
+          distortion={1}
+          rotationSpeed={0.13}
+          idleRotationSpeed={0.015}
+          audioReactivity={1}
+          meshResolution={3}
+          haloResolution={72}
+          wireframeOpacity={0.5}
+          haloStrength={1}
+          lineAmplitude={67}
+          lineCount={3}
+          linePoints={220}
+          lineTemporalSmoothing={0.18}
+          lineSpatialSmoothingPasses={2}
+          showIdleRings
+        />
 
         {!running ? (
           <div className="overlay">Enable microphone to drive the oscilloscope.</div>

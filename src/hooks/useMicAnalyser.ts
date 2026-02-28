@@ -10,9 +10,8 @@ type UseMicAnalyserResult = {
   status: MicStatus;
   error: string | null;
   level: number;
-  audioLevelRef: React.MutableRefObject<number>;
-  timeDataRef: React.MutableRefObject<Uint8Array>;
-  freqDataRef: React.MutableRefObject<Uint8Array>;
+  analyser: AnalyserNode | null;
+  stream: MediaStream | null;
 };
 
 const UI_UPDATE_MS = 50;
@@ -21,6 +20,8 @@ export function useMicAnalyser(): UseMicAnalyserResult {
   const [status, setStatus] = useState<MicStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const [level, setLevel] = useState(0);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
+  const [stream, setStream] = useState<MediaStream | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -29,10 +30,7 @@ export function useMicAnalyser(): UseMicAnalyserResult {
   const rafRef = useRef<number | null>(null);
   const lastUiUpdateRef = useRef(0);
   const smoothedLevelRef = useRef(0);
-
-  const audioLevelRef = useRef(0);
   const timeDataRef = useRef(new Uint8Array(512));
-  const freqDataRef = useRef(new Uint8Array(512));
 
   const stop = useCallback(() => {
     if (rafRef.current !== null) {
@@ -56,11 +54,10 @@ export function useMicAnalyser(): UseMicAnalyserResult {
       audioContextRef.current = null;
     }
 
-    timeDataRef.current.fill(128);
-    freqDataRef.current.fill(0);
     smoothedLevelRef.current = 0;
-    audioLevelRef.current = 0;
     setLevel(0);
+    setAnalyser(null);
+    setStream(null);
     setStatus('idle');
   }, []);
 
@@ -72,7 +69,7 @@ export function useMicAnalyser(): UseMicAnalyserResult {
     setError(null);
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const mediaStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -89,20 +86,22 @@ export function useMicAnalyser(): UseMicAnalyserResult {
       }
 
       const audioContext = new AudioContextClass();
-      const analyser = audioContext.createAnalyser();
-      analyser.fftSize = 1024;
-      analyser.smoothingTimeConstant = 0.85;
+      const nextAnalyser = audioContext.createAnalyser();
+      nextAnalyser.fftSize = 1024;
+      nextAnalyser.smoothingTimeConstant = 0.85;
 
-      const source = audioContext.createMediaStreamSource(stream);
-      source.connect(analyser);
+      const source = audioContext.createMediaStreamSource(mediaStream);
+      source.connect(nextAnalyser);
 
-      streamRef.current = stream;
+      streamRef.current = mediaStream;
       audioContextRef.current = audioContext;
-      analyserRef.current = analyser;
+      analyserRef.current = nextAnalyser;
       sourceRef.current = source;
 
-      timeDataRef.current = new Uint8Array(analyser.frequencyBinCount);
-      freqDataRef.current = new Uint8Array(analyser.frequencyBinCount);
+      setAnalyser(nextAnalyser);
+      setStream(mediaStream);
+
+      timeDataRef.current = new Uint8Array(nextAnalyser.frequencyBinCount);
 
       const tick = () => {
         const activeAnalyser = analyserRef.current;
@@ -111,11 +110,9 @@ export function useMicAnalyser(): UseMicAnalyserResult {
         }
 
         activeAnalyser.getByteTimeDomainData(timeDataRef.current);
-        activeAnalyser.getByteFrequencyData(freqDataRef.current);
 
         let sum = 0;
         const signal = timeDataRef.current;
-
         for (let i = 0; i < signal.length; i += 1) {
           const centered = (signal[i] - 128) / 128;
           sum += centered * centered;
@@ -124,12 +121,11 @@ export function useMicAnalyser(): UseMicAnalyserResult {
         const rms = Math.sqrt(sum / signal.length);
         const rawLevel = Math.min(1, rms * 3.5);
         smoothedLevelRef.current = smoothedLevelRef.current * 0.88 + rawLevel * 0.12;
-        audioLevelRef.current = smoothedLevelRef.current;
 
         const now = performance.now();
         if (now - lastUiUpdateRef.current > UI_UPDATE_MS) {
           lastUiUpdateRef.current = now;
-          setLevel(audioLevelRef.current);
+          setLevel(smoothedLevelRef.current);
         }
 
         rafRef.current = requestAnimationFrame(tick);
@@ -154,8 +150,7 @@ export function useMicAnalyser(): UseMicAnalyserResult {
     status,
     error,
     level,
-    audioLevelRef,
-    timeDataRef,
-    freqDataRef
+    analyser,
+    stream
   };
 }
